@@ -1,0 +1,232 @@
+// Prisma Schema for MediQueue
+// Database: PostgreSQL (Supabase)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+// =====================================================
+// DEPARTMENTS
+// =====================================================
+model Department {
+  id                      String   @id @default(uuid()) @db.Uuid
+  name                    String   @unique @db.VarChar(100)
+  code                    String   @unique @db.VarChar(10)
+  description             String?  @db.Text
+  avgServiceTimeMinutes   Int      @default(15) @map("avg_service_time_minutes")
+  isActive                Boolean  @default(true) @map("is_active")
+  createdAt               DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  counters                Counter[]
+  queues                  Queue[]
+  staff                   Staff[]
+  dailyStatistics         DailyStatistic[]
+
+  @@map("departments")
+}
+
+// =====================================================
+// COUNTERS
+// =====================================================
+model Counter {
+  id             String     @id @default(uuid()) @db.Uuid
+  departmentId   String     @map("department_id") @db.Uuid
+  counterNumber  Int        @map("counter_number")
+  counterCode    String     @map("counter_code") @db.VarChar(5)
+  isActive       Boolean    @default(true) @map("is_active")
+  createdAt      DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  department     Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  tokens         Token[]
+
+  @@unique([departmentId, counterNumber])
+  @@unique([departmentId, counterCode])
+  @@index([departmentId])
+  @@map("counters")
+}
+
+// =====================================================
+// QUEUES
+// =====================================================
+model Queue {
+  id                 String    @id @default(uuid()) @db.Uuid
+  departmentId       String    @map("department_id") @db.Uuid
+  date               DateTime  @default(now()) @db.Date
+  currentTokenNumber Int       @default(0) @map("current_token_number")
+  isPaused           Boolean   @default(false) @map("is_paused")
+  pauseMessage       String?   @map("pause_message") @db.Text
+  resumeTime         DateTime? @map("resume_time") @db.Time(6)
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  department         Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+  tokens             Token[]
+
+  @@unique([departmentId, date])
+  @@index([departmentId, date])
+  @@index([date])
+  @@map("queues")
+}
+
+// =====================================================
+// STAFF
+// =====================================================
+model Staff {
+  id           String     @id @default(uuid()) @db.Uuid
+  name         String     @db.VarChar(100)
+  email        String     @unique @db.VarChar(255)
+  passwordHash String     @map("password_hash") @db.VarChar(255)
+  role         StaffRole  @default(OPERATOR)
+  departmentId String?    @map("department_id") @db.Uuid
+  isActive     Boolean    @default(true) @map("is_active")
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  department   Department? @relation(fields: [departmentId], references: [id], onDelete: SetNull)
+  servedTokens Token[]     @relation("ServedByStaff")
+
+  @@index([email])
+  @@index([departmentId])
+  @@map("staff")
+}
+
+enum StaffRole {
+  SUPER_ADMIN @map("super_admin")
+  ADMIN       @map("admin")
+  OPERATOR    @map("operator")
+  VIEWER      @map("viewer")
+
+  @@map("staff_role")
+}
+
+// =====================================================
+// TOKENS
+// =====================================================
+model Token {
+  id              String       @id @default(uuid()) @db.Uuid
+  queueId         String       @map("queue_id") @db.Uuid
+  counterId       String?      @map("counter_id") @db.Uuid
+  tokenNumber     String       @map("token_number") @db.VarChar(20)
+  tokenSequence   Int          @map("token_sequence")
+  
+  // Patient Info
+  patientName     String       @map("patient_name") @db.VarChar(100)
+  patientPhone    String       @map("patient_phone") @db.VarChar(15)
+  patientAge      Int?         @map("patient_age")
+  visitReason     String?      @map("visit_reason") @db.Text
+  
+  // Status
+  status          TokenStatus  @default(WAITING)
+  isPriority      Boolean      @default(false) @map("is_priority")
+  
+  // Timestamps
+  createdAt       DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  calledAt        DateTime?    @map("called_at") @db.Timestamptz(6)
+  servingAt       DateTime?    @map("serving_at") @db.Timestamptz(6)
+  servedAt        DateTime?    @map("served_at") @db.Timestamptz(6)
+  updatedAt       DateTime     @updatedAt @map("updated_at") @db.Timestamptz(6)
+  
+  // SMS tracking
+  smsSent         Boolean      @default(false) @map("sms_sent")
+  smsReminderSent Boolean      @default(false) @map("sms_reminder_sent")
+  smsTurnSent     Boolean      @default(false) @map("sms_turn_sent")
+  
+  // Relations
+  servedByStaffId String?      @map("served_by_staff_id") @db.Uuid
+
+  queue           Queue        @relation(fields: [queueId], references: [id], onDelete: Cascade)
+  counter         Counter?     @relation(fields: [counterId], references: [id], onDelete: SetNull)
+  servedByStaff   Staff?       @relation("ServedByStaff", fields: [servedByStaffId], references: [id], onDelete: SetNull)
+  smsLogs         SmsLog[]
+
+  @@unique([queueId, tokenNumber])
+  @@unique([queueId, tokenSequence])
+  @@index([queueId, status])
+  @@index([status, tokenSequence])
+  @@index([patientPhone])
+  @@index([createdAt(sort: Desc)])
+  @@index([tokenNumber])
+  @@index([queueId, tokenSequence], map: "idx_tokens_queue_waiting")
+  @@map("tokens")
+}
+
+enum TokenStatus {
+  WAITING   @map("waiting")
+  CALLED    @map("called")
+  SERVING   @map("serving")
+  SERVED    @map("served")
+  NO_SHOW   @map("no_show")
+  CANCELLED @map("cancelled")
+
+  @@map("token_status")
+}
+
+// =====================================================
+// SMS LOGS
+// =====================================================
+model SmsLog {
+  id           String    @id @default(uuid()) @db.Uuid
+  tokenId      String?   @map("token_id") @db.Uuid
+  phone        String    @db.VarChar(15)
+  message      String    @db.Text
+  smsType      SmsType   @map("sms_type")
+  status       SmsStatus @default(PENDING)
+  messageId    String?   @map("message_id") @db.VarChar(100)
+  errorMessage String?   @map("error_message") @db.Text
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  token        Token?    @relation(fields: [tokenId], references: [id], onDelete: SetNull)
+
+  @@index([tokenId])
+  @@index([createdAt(sort: Desc)])
+  @@map("sms_logs")
+}
+
+enum SmsType {
+  TOKEN_GENERATED @map("token_generated")
+  REMINDER        @map("reminder")
+  YOUR_TURN       @map("your_turn")
+  QUEUE_PAUSED    @map("queue_paused")
+  QUEUE_RESUMED   @map("queue_resumed")
+
+  @@map("sms_type")
+}
+
+enum SmsStatus {
+  PENDING   @map("pending")
+  SENT      @map("sent")
+  FAILED    @map("failed")
+  DELIVERED @map("delivered")
+
+  @@map("sms_status")
+}
+
+// =====================================================
+// DAILY STATISTICS
+// =====================================================
+model DailyStatistic {
+  id                 String     @id @default(uuid()) @db.Uuid
+  departmentId       String     @map("department_id") @db.Uuid
+  date               DateTime   @default(now()) @db.Date
+  totalTokens        Int        @default(0) @map("total_tokens")
+  totalServed        Int        @default(0) @map("total_served")
+  totalNoShow        Int        @default(0) @map("total_no_show")
+  avgWaitTimeMinutes Decimal?   @map("avg_wait_time_minutes") @db.Decimal(10, 2)
+  peakHour           Int?       @map("peak_hour")
+  createdAt          DateTime   @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt          DateTime   @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  department         Department @relation(fields: [departmentId], references: [id], onDelete: Cascade)
+
+  @@unique([departmentId, date])
+  @@index([departmentId, date])
+  @@map("daily_statistics")
+}
